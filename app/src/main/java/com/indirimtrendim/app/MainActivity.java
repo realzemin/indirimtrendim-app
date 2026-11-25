@@ -145,6 +145,24 @@ public class MainActivity extends AppCompatActivity {
         settings.setDisplayZoomControls(false);
         settings.setNeedInitialFocus(false);
 
+        // Web iÃ§inden yerel Android PaylaÅŸÄ±m Intent'i tetikleme kÃ¶prÃ¼sÃ¼:
+        webView.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void shareApp(String text, String url) {
+                try {
+                    Intent sendIntent = new Intent();
+                    sendIntent.setAction(Intent.ACTION_SEND);
+                    sendIntent.putExtra(Intent.EXTRA_TEXT, text + (text.endsWith("\n") ? "" : " ") + url);
+                    sendIntent.setType("text/plain");
+                    Intent shareIntent = Intent.createChooser(sendIntent, "UygulamayÄ± PaylaÅŸ");
+                    shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(shareIntent);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }, "AndroidBridge");
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
