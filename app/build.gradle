@@ -11,8 +11,8 @@ android {
         applicationId "com.indirimtrendim.app"
         minSdk 24
         targetSdk 36
-        versionCode 11
-        versionName "1.1.0"
+        versionCode 12
+        versionName "1.1.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,4 +51,7 @@ dependencies {
 
     // OneSignal SDK v5
     implementation 'com.onesignal:OneSignal:[5.0.0, 5.99.99]'
+
+    // Google Mobile Ads (AdMob)
+    implementation 'com.google.android.gms:play-services-ads:23.6.0'
 }

@@ -15,6 +15,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
 
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdView;
+import com.google.android.gms.ads.MobileAds;
+
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
@@ -34,6 +38,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String DEFAULT_URL = "https://indirimtrendim.com";
     public WebView webView;
     private ProgressBar progressBar;
+    private AdView adView;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -68,6 +73,14 @@ public class MainActivity extends AppCompatActivity {
 
         // Bildirim İzni İsteme (Android 13+)
         OneSignal.getNotifications().requestPermission(true, Continue.with(r -> {}));
+
+        // Google AdMob SDK Başlatma ve Alt Banner Yükleme
+        MobileAds.initialize(this, initializationStatus -> {});
+        adView = findViewById(R.id.adView);
+        if (adView != null) {
+            AdRequest adRequest = new AdRequest.Builder().build();
+            adView.loadAd(adRequest);
+        }
 
         setupWebView();
 
@@ -214,7 +227,22 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPause() {
+        if (adView != null) adView.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (adView != null) adView.resume();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (adView != null) {
+            adView.destroy();
+        }
         if (instance == this) {
             instance = null;
         }

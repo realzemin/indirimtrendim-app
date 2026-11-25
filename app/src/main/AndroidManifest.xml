@@ -18,6 +18,11 @@
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <!-- Google AdMob Resmi Canlı Uygulama Kimliği -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-6369758923216272~6874538605"/>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
