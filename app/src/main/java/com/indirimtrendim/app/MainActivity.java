@@ -19,11 +19,12 @@ import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdView;
 import com.google.android.gms.ads.MobileAds;
 
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.SystemBarStyle;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.onesignal.OneSignal;
@@ -43,12 +44,14 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Android 15/16 modern Edge-to-Edge (desteği sonlandırılmış setStatusBarColor olmadan)
+        EdgeToEdge.enable(
+            this,
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        );
         super.onCreate(savedInstanceState);
         instance = this;
-
-        // Uçtan uca (Full Bleed) tam şeffaf durum çubuğu: Web sitesi krem arka planı saatin arkasına kadar pürüzsüz uzanır
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
 
         setContentView(R.layout.activity_main);
 
@@ -66,10 +69,6 @@ public class MainActivity extends AppCompatActivity {
             v.setPadding(insets.left, 0, insets.right, insets.bottom);
             return windowInsets;
         });
-
-        // Durum çubuğu ikonlarını koyu (siyah) yapıyoruz (açık zemin üzerinde net okunsun)
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-            .setAppearanceLightStatusBars(true);
 
         // Bildirim İzni İsteme (Android 13+)
         OneSignal.getNotifications().requestPermission(true, Continue.with(r -> {}));
