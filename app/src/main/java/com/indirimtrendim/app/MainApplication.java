@@ -14,8 +14,8 @@ public class MainApplication extends Application {
     public void onCreate() {
         super.onCreate();
 
-        // OneSignal Başlatma
-        OneSignal.getDebug().setLogLevel(LogLevel.VERBOSE);
+        // OneSignal Başlatma (yayın sürümünde sadece uyarı/hata logları)
+        OneSignal.getDebug().setLogLevel(LogLevel.WARN);
         OneSignal.initWithContext(this, ONESIGNAL_APP_ID);
 
         // Bildirime tıklandığında linki doğrudan uygulama içinde aç

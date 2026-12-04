@@ -83,8 +83,13 @@ public class MainActivity extends AppCompatActivity {
             return windowInsets;
         });
 
-        // Bildirim İzni İsteme (Android 13+)
-        OneSignal.getNotifications().requestPermission(true, Continue.with(r -> {}));
+        // Bildirim İzni İsteme (Android 13+) + Analytics: kullanıcının bildirim izni durumu
+        OneSignal.getNotifications().requestPermission(true, Continue.with(r -> {
+            try {
+                boolean granted = OneSignal.getNotifications().getPermission();
+                if (analytics != null) analytics.setUserProperty("bildirim_izni", granted ? "acik" : "kapali");
+            } catch (Exception ignored) {}
+        }));
 
         // Google AdMob SDK Başlatma ve Alt Banner Yükleme
         MobileAds.initialize(this, initializationStatus -> {});
@@ -314,8 +319,14 @@ public class MainActivity extends AppCompatActivity {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " IndirimTrendimApp/1.0");
+        // Güvenlik: HTTPS sayfada güvensiz (http) betik yüklenmesin; görseller uyumluluk modunda yüklenmeye devam eder
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // Gerçek uygulama sürümü User-Agent'a eklenir (site eski sürümlere güncelleme uyarısı gösterebilsin)
+        String appVersion = "1.0";
+        try {
+            appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {}
+        settings.setUserAgentString(settings.getUserAgentString() + " IndirimTrendimApp/" + appVersion);
 
         // Dokunma ve Tıklama Hızı Optimizasyonu (300ms gecikmeyi sıfırlar, Chrome gibi doğrudan tepki verir):
         settings.setSupportZoom(false);
