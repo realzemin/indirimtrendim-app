@@ -16,8 +16,12 @@ import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
 
 import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
 import com.google.android.gms.ads.AdView;
 import com.google.android.gms.ads.MobileAds;
+import android.widget.FrameLayout;
+import android.util.DisplayMetrics;
+import java.util.UUID;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
@@ -45,6 +49,12 @@ public class MainActivity extends AppCompatActivity {
     public WebView webView;
     private ProgressBar progressBar;
     private AdView adView;
+    private FrameLayout adContainer;
+    private static final String BANNER_AD_UNIT_ID = "ca-app-pub-6369758923216272/7804476899";
+    // Daralan (collapsible) büyük banner en fazla bu aralıkta bir istenir
+    private static final long COLLAPSIBLE_MIN_INTERVAL_MS = 5 * 60 * 1000L;
+    private long lastCollapsibleRequestAt = 0L;
+    private long lastPausedAt = 0L;
 
     // Firebase Analytics (Google Analytics uygulama istatistikleri)
     private FirebaseAnalytics analytics;
@@ -91,12 +101,11 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
         }));
 
-        // Google AdMob SDK Başlatma ve Alt Banner Yükleme
+        // Google AdMob SDK Başlatma ve Alt Banner (Uyarlanabilir + Daralan) Yükleme
         MobileAds.initialize(this, initializationStatus -> {});
-        adView = findViewById(R.id.adView);
-        if (adView != null) {
-            AdRequest adRequest = new AdRequest.Builder().build();
-            adView.loadAd(adRequest);
+        adContainer = findViewById(R.id.adContainer);
+        if (adContainer != null) {
+            adContainer.post(() -> loadBanner(true));
         }
 
         setupWebView();
@@ -426,8 +435,49 @@ public class MainActivity extends AppCompatActivity {
         loadTargetUrl(target);
     }
 
+    // ===================== ADMOB BANNER (Uyarlanabilir + Daralan) =====================
+
+    /** Ekran genişliğine göre uyarlanabilir (anchored adaptive) banner boyutu */
+    private AdSize getAdaptiveAdSize() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float widthPx = (adContainer != null && adContainer.getWidth() > 0) ? adContainer.getWidth() : dm.widthPixels;
+        int adWidthDp = (int) (widthPx / dm.density);
+        return AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(this, adWidthDp);
+    }
+
+    /**
+     * Alt bannerı yükler. collapsible=true ise ilk gösterimde büyük açılıp
+     * kullanıcı ✕'e basınca normal uyarlanabilir banner boyutuna küçülür (daralan banner).
+     */
+    private void loadBanner(boolean collapsible) {
+        try {
+            if (adContainer == null) return;
+            if (adView != null) {
+                adContainer.removeView(adView);
+                adView.destroy();
+            }
+            adView = new AdView(this);
+            adView.setAdUnitId(BANNER_AD_UNIT_ID);
+            adView.setAdSize(getAdaptiveAdSize());
+            adContainer.addView(adView, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+            AdRequest.Builder builder = new AdRequest.Builder();
+            long now = System.currentTimeMillis();
+            if (collapsible && (now - lastCollapsibleRequestAt) >= COLLAPSIBLE_MIN_INTERVAL_MS) {
+                Bundle extras = new Bundle();
+                extras.putString("collapsible", "bottom");
+                extras.putString("collapsible_request_id", UUID.randomUUID().toString());
+                builder.addNetworkExtrasBundle(com.google.ads.mediation.admob.AdMobAdapter.class, extras);
+                lastCollapsibleRequestAt = now;
+            }
+            adView.loadAd(builder.build());
+        } catch (Exception ignored) {}
+    }
+
     @Override
     protected void onPause() {
+        lastPausedAt = System.currentTimeMillis();
         if (adView != null) adView.pause();
         super.onPause();
     }
@@ -436,6 +486,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (adView != null) adView.resume();
+        // Uygulamaya en az 5 dk sonra dönüldüyse yeni (daralan) banner iste
+        if (lastPausedAt > 0 && (System.currentTimeMillis() - lastPausedAt) >= COLLAPSIBLE_MIN_INTERVAL_MS) {
+            loadBanner(true);
+        }
     }
 
     @Override
