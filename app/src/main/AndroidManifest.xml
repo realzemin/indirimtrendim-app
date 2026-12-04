@@ -24,6 +24,12 @@
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-6369758923216272~6874538605"/>
 
+        <!-- Firebase Analytics: isimsiz otomatik ekran kayıtlarını kapat ("(ayarlanmadı)" satırları);
+             ekran görüntülemeleri MainActivity.trackScreen() ile sayfa adlarıyla gönderiliyor -->
+        <meta-data
+            android:name="google_analytics_automatic_screen_reporting_enabled"
+            android:value="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -144,13 +144,24 @@ public class MainActivity extends AppCompatActivity {
         if (path.isEmpty() || path.equals("/") || path.equals("/firsatlar")) return "Ana Sayfa";
         if (path.startsWith("/kategori/")) return "Kategori: " + path.substring(10);
         if (path.startsWith("/magaza/")) return "Mağaza: " + path.substring(8);
-        if (path.startsWith("/v/")) return "Ürün Detay";
+        if (path.startsWith("/v/")) return "Ürün Detay"; // trackScreen() bunu ürün adıyla değiştirir
         if (path.equals("/arsiv")) return "Arşiv";
         if (path.equals("/gizlilik") || path.equals("/kvkk")) return "Gizlilik Politikası";
         if (path.equals("/hakkimizda")) return "Hakkımızda";
         if (path.equals("/iletisim")) return "İletişim";
         if (path.equals("/kullanim-kosullari")) return "Kullanım Koşulları";
         return clip(path, 100);
+    }
+
+    /** Sayfa başlığından site adı ekini temizler: "Ürün (100 TL) — İndirim Trendim" -> "Ürün (100 TL)" */
+    private static String cleanTitle(String title) {
+        if (title == null) return "";
+        String t = title.trim();
+        String[] suffixes = {" — İndirim Trendim", " - İndirim Trendim", " | İndirim Trendim", " – İndirim Trendim"};
+        for (String s : suffixes) {
+            if (t.endsWith(s)) { t = t.substring(0, t.length() - s.length()).trim(); break; }
+        }
+        return clip(t, 100);
     }
 
     private void trackScreen(WebView view, String url) {
@@ -162,14 +173,28 @@ public class MainActivity extends AppCompatActivity {
             lastTrackedAt = now;
 
             Uri uri = Uri.parse(url);
+            String path = uri.getPath() == null ? "/" : uri.getPath();
             String screenName = screenNameFor(uri);
+            String title = view != null ? view.getTitle() : null;
+            if (title != null && (title.startsWith("http") || title.contains("indirimtrendim.com/"))) title = null;
+
+            // Ürün sayfaları: web sitesindeki gibi ürünün tam adıyla görünsün
+            String pageType = "diger";
+            if (path.startsWith("/v/")) {
+                pageType = "urun_detay";
+                String clean = cleanTitle(title);
+                if (!clean.isEmpty()) screenName = clean;
+            } else if ("Ana Sayfa".equals(screenName)) pageType = "ana_sayfa";
+            else if (path.startsWith("/kategori/")) pageType = "kategori";
+            else if (path.startsWith("/magaza/")) pageType = "magaza";
+
             Bundle b = new Bundle();
             b.putString(FirebaseAnalytics.Param.SCREEN_NAME, clip(screenName, 100));
             b.putString(FirebaseAnalytics.Param.SCREEN_CLASS, "WebView");
-            b.putString("page_path", clip(uri.getPath() == null ? "/" : uri.getPath(), 100));
+            b.putString("sayfa_turu", pageType);
+            b.putString("page_path", clip(path, 100));
             if (uri.getQuery() != null) b.putString("page_query", clip(uri.getQuery(), 100));
-            String title = view != null ? view.getTitle() : null;
-            if (title != null && !title.startsWith("http")) b.putString("page_title", clip(title, 100));
+            if (title != null) b.putString("page_title", clip(title, 100));
             String utm = uri.getQueryParameter("utm_source");
             if (utm != null) b.putString("kaynak", clip(utm, 100));
             logEventSafe(FirebaseAnalytics.Event.SCREEN_VIEW, b);
