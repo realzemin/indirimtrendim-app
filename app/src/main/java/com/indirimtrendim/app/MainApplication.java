@@ -34,6 +34,16 @@ public class MainApplication extends Application {
             
             MainActivity.TARGET_URL = targetUrl;
 
+            // Analytics: bildirime tıklanma
+            try {
+                android.os.Bundle b = new android.os.Bundle();
+                String path = targetUrl.replace("https://indirimtrendim.com", "");
+                b.putString("acilan_sayfa", path.length() > 100 ? path.substring(0, 100) : path);
+                String title = event.getNotification().getTitle();
+                if (title != null) b.putString("bildirim_basligi", title.length() > 100 ? title.substring(0, 100) : title);
+                com.google.firebase.analytics.FirebaseAnalytics.getInstance(getApplicationContext()).logEvent("bildirim_acildi", b);
+            } catch (Exception ignored) {}
+
             if (MainActivity.instance != null) {
                 MainActivity.instance.runOnUiThread(() -> {
                     MainActivity.instance.loadTargetUrl(MainActivity.TARGET_URL);

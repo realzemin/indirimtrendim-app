@@ -31,6 +31,11 @@ import com.onesignal.OneSignal;
 import com.onesignal.Continue;
 import org.json.JSONObject;
 
+import com.google.firebase.analytics.FirebaseAnalytics;
+
+import java.util.Iterator;
+import java.util.Locale;
+
 public class MainActivity extends AppCompatActivity {
 
     public static MainActivity instance;
@@ -40,6 +45,11 @@ public class MainActivity extends AppCompatActivity {
     public WebView webView;
     private ProgressBar progressBar;
     private AdView adView;
+
+    // Firebase Analytics (Google Analytics uygulama istatistikleri)
+    private FirebaseAnalytics analytics;
+    private String lastTrackedUrl = "";
+    private long lastTrackedAt = 0L;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -54,6 +64,9 @@ public class MainActivity extends AppCompatActivity {
         instance = this;
 
         setContentView(R.layout.activity_main);
+
+        analytics = FirebaseAnalytics.getInstance(this);
+        analytics.setAnalyticsCollectionEnabled(true);
 
         webView = findViewById(R.id.webView);
         progressBar = findViewById(R.id.progressBar);
@@ -98,8 +111,136 @@ public class MainActivity extends AppCompatActivity {
 
         // Açılış URL'i çözümleme (Bildirim tıklaması, deep link veya ana sayfa)
         String openUrl = resolveTargetUrl(getIntent());
+        trackOpenSource(getIntent(), openUrl);
         webView.loadUrl(openUrl);
     }
+
+    // ===================== ANALYTICS YARDIMCILARI =====================
+
+    private static String clip(String s, int max) {
+        if (s == null) return "";
+        s = s.trim();
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    /** GA4 kurallarına uygun olay adı: harf ile başlar, sadece a-z 0-9 _ , en fazla 40 karakter */
+    private static String safeEventName(String name) {
+        if (name == null) return "web_event";
+        String n = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
+        if (n.isEmpty() || !Character.isLetter(n.charAt(0))) n = "e_" + n;
+        return clip(n, 40);
+    }
+
+    private void logEventSafe(String name, Bundle params) {
+        try {
+            if (analytics != null) analytics.logEvent(safeEventName(name), params);
+        } catch (Exception ignored) {}
+    }
+
+    /** URL yolundan okunabilir ekran adı üretir (Analytics > Sayfalar ve ekranlar raporu için) */
+    private static String screenNameFor(Uri uri) {
+        String path = uri.getPath() == null ? "/" : uri.getPath();
+        if (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+        if (path.isEmpty() || path.equals("/") || path.equals("/firsatlar")) return "Ana Sayfa";
+        if (path.startsWith("/kategori/")) return "Kategori: " + path.substring(10);
+        if (path.startsWith("/magaza/")) return "Mağaza: " + path.substring(8);
+        if (path.startsWith("/v/")) return "Ürün Detay";
+        if (path.equals("/arsiv")) return "Arşiv";
+        if (path.equals("/gizlilik") || path.equals("/kvkk")) return "Gizlilik Politikası";
+        if (path.equals("/hakkimizda")) return "Hakkımızda";
+        if (path.equals("/iletisim")) return "İletişim";
+        if (path.equals("/kullanim-kosullari")) return "Kullanım Koşulları";
+        return clip(path, 100);
+    }
+
+    private void trackScreen(WebView view, String url) {
+        try {
+            if (url == null || !url.contains("indirimtrendim.com")) return;
+            long now = System.currentTimeMillis();
+            if (url.equals(lastTrackedUrl) && (now - lastTrackedAt) < 2000) return; // çift kaydı engelle
+            lastTrackedUrl = url;
+            lastTrackedAt = now;
+
+            Uri uri = Uri.parse(url);
+            String screenName = screenNameFor(uri);
+            Bundle b = new Bundle();
+            b.putString(FirebaseAnalytics.Param.SCREEN_NAME, clip(screenName, 100));
+            b.putString(FirebaseAnalytics.Param.SCREEN_CLASS, "WebView");
+            b.putString("page_path", clip(uri.getPath() == null ? "/" : uri.getPath(), 100));
+            if (uri.getQuery() != null) b.putString("page_query", clip(uri.getQuery(), 100));
+            String title = view != null ? view.getTitle() : null;
+            if (title != null && !title.startsWith("http")) b.putString("page_title", clip(title, 100));
+            String utm = uri.getQueryParameter("utm_source");
+            if (utm != null) b.putString("kaynak", clip(utm, 100));
+            logEventSafe(FirebaseAnalytics.Event.SCREEN_VIEW, b);
+        } catch (Exception ignored) {}
+    }
+
+    /** Dış bağlantı tıklamaları: mağaza (Amazon, Hepsiburada, N11...) ve sosyal medya */
+    private void trackExternalLink(String url) {
+        try {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            String target;
+            String type;
+            if (scheme.startsWith("whatsapp") || host.contains("whatsapp") || host.contains("wa.me")) { target = "whatsapp"; type = "sosyal"; }
+            else if (scheme.startsWith("tg") || host.contains("t.me") || host.contains("telegram")) { target = "telegram"; type = "sosyal"; }
+            else if (host.contains("instagram")) { target = "instagram"; type = "sosyal"; }
+            else if (host.contains("amazon") || host.contains("amzn")) { target = "amazon"; type = "magaza"; }
+            else if (host.contains("hepsiburada")) { target = "hepsiburada"; type = "magaza"; }
+            else if (host.contains("n11")) { target = "n11"; type = "magaza"; }
+            else if (host.contains("trendyol")) { target = "trendyol"; type = "magaza"; }
+            else if (host.contains("play.google") || scheme.equals("market")) { target = "google_play"; type = "uygulama"; }
+            else { target = host.isEmpty() ? scheme : host; type = "diger"; }
+
+            Bundle b = new Bundle();
+            b.putString("hedef", clip(target, 100));
+            b.putString("link_turu", type);
+            b.putString("link_domain", clip(host, 100));
+            b.putString("kaynak_sayfa", clip(lastTrackedUrl.replace("https://indirimtrendim.com", ""), 100));
+            logEventSafe(type.equals("magaza") ? "magazaya_git" : (type.equals("sosyal") ? "sosyal_tiklama" : "dis_link_tiklama"), b);
+        } catch (Exception ignored) {}
+    }
+
+    /** Uygulamanın nereden açıldığını kaydeder (bildirim, link, normal açılış) */
+    private void trackOpenSource(Intent intent, String url) {
+        try {
+            String source = "normal";
+            if (intent != null) {
+                if (intent.hasExtra("onesignal_data") || intent.hasExtra("target_url")) source = "bildirim";
+                else if (intent.getData() != null) source = "link";
+            }
+            if (!DEFAULT_URL.equals(url) && "normal".equals(source)) source = "bildirim";
+            Bundle b = new Bundle();
+            b.putString("acilis_kaynagi", source);
+            b.putString("acilan_sayfa", clip(url.replace("https://indirimtrendim.com", ""), 100));
+            logEventSafe("uygulama_acilis", b);
+        } catch (Exception ignored) {}
+    }
+
+    /** Web sitesinden gelen JSON parametrelerini Bundle'a çevirir */
+    private static Bundle jsonToBundle(String json) {
+        Bundle b = new Bundle();
+        if (json == null || json.trim().isEmpty()) return b;
+        try {
+            JSONObject o = new JSONObject(json);
+            Iterator<String> keys = o.keys();
+            int count = 0;
+            while (keys.hasNext() && count < 25) {
+                String k = keys.next();
+                Object v = o.opt(k);
+                String key = safeEventName(k);
+                if (v instanceof Integer || v instanceof Long) b.putLong(key, ((Number) v).longValue());
+                else if (v instanceof Number) b.putDouble(key, ((Number) v).doubleValue());
+                else if (v instanceof Boolean) b.putString(key, String.valueOf(v));
+                else if (v != null && v != JSONObject.NULL) b.putString(key, clip(String.valueOf(v), 100));
+                count++;
+            }
+        } catch (Exception ignored) {}
+        return b;
+    }
+
 
     public void loadTargetUrl(String url) {
         if (url != null && !url.trim().isEmpty() && webView != null) {
@@ -157,8 +298,25 @@ public class MainActivity extends AppCompatActivity {
         settings.setDisplayZoomControls(false);
         settings.setNeedInitialFocus(false);
 
-        // Web iÃ§inden yerel Android PaylaÅŸÄ±m Intent'i tetikleme kÃ¶prÃ¼sÃ¼:
+        // Web içinden yerel Android Paylaşım Intent'i ve Analytics olayları köprüsü:
         webView.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void logEvent(String name, String jsonParams) {
+                logEventSafe(name, jsonToBundle(jsonParams));
+            }
+
+            @android.webkit.JavascriptInterface
+            public void setUserProperty(String name, String value) {
+                try {
+                    if (analytics != null) analytics.setUserProperty(clip(safeEventName(name), 24), clip(value, 36));
+                } catch (Exception ignored) {}
+            }
+
+            @android.webkit.JavascriptInterface
+            public boolean hasAnalytics() {
+                return true;
+            }
+
             @android.webkit.JavascriptInterface
             public void shareApp(String text, String url) {
                 try {
@@ -166,7 +324,11 @@ public class MainActivity extends AppCompatActivity {
                     sendIntent.setAction(Intent.ACTION_SEND);
                     sendIntent.putExtra(Intent.EXTRA_TEXT, text + (text.endsWith("\n") ? "" : " ") + url);
                     sendIntent.setType("text/plain");
-                    Intent shareIntent = Intent.createChooser(sendIntent, "UygulamayÄ± PaylaÅŸ");
+                    Intent shareIntent = Intent.createChooser(sendIntent, "Uygulamayı Paylaş");
+                    Bundle sb = new Bundle();
+                    sb.putString(FirebaseAnalytics.Param.METHOD, "android_paylas");
+                    sb.putString(FirebaseAnalytics.Param.CONTENT_TYPE, "uygulama");
+                    logEventSafe(FirebaseAnalytics.Event.SHARE, sb);
                     shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(shareIntent);
                 } catch (Exception e) {
@@ -184,6 +346,7 @@ public class MainActivity extends AppCompatActivity {
                     return false;
                 }
                 // Harici linkler (WhatsApp, Telegram, Mağaza linkleri) dış uygulamada açılsın
+                trackExternalLink(url);
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                     startActivity(intent);
@@ -203,6 +366,7 @@ public class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 progressBar.setVisibility(View.GONE);
+                trackScreen(view, url);
             }
         });
 
@@ -222,6 +386,7 @@ public class MainActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         String target = resolveTargetUrl(intent);
+        trackOpenSource(intent, target);
         loadTargetUrl(target);
     }
 
