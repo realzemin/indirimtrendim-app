@@ -5,23 +5,22 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.ProgressBar;
-
-import com.google.android.gms.ads.AdRequest;
-import com.google.android.gms.ads.AdSize;
-import com.google.android.gms.ads.AdView;
-import com.google.android.gms.ads.MobileAds;
+import android.widget.Button;
 import android.widget.FrameLayout;
-import android.util.DisplayMetrics;
-import java.util.UUID;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
@@ -31,14 +30,28 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import com.onesignal.OneSignal;
+import com.google.android.gms.ads.AdListener;
+import com.google.android.gms.ads.AdLoader;
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
+import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.MobileAds;
+import com.google.android.gms.ads.nativead.MediaView;
+import com.google.android.gms.ads.nativead.NativeAd;
+import com.google.android.gms.ads.nativead.NativeAdOptions;
+import com.google.android.gms.ads.nativead.NativeAdView;
+import com.google.firebase.analytics.FirebaseAnalytics;
 import com.onesignal.Continue;
+import com.onesignal.OneSignal;
+
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-import com.google.firebase.analytics.FirebaseAnalytics;
-
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -50,11 +63,41 @@ public class MainActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private AdView adView;
     private FrameLayout adContainer;
+    private NativeScrollPassThroughLayout nativeAdOverlay;
+
+    // Resmi Canlı AdMob Reklam Birimi Kimlikleri
     private static final String BANNER_AD_UNIT_ID = "ca-app-pub-6369758923216272/7804476899";
-    // Daralan (collapsible) büyük banner en fazla bu aralıkta bir istenir
-    private static final long COLLAPSIBLE_MIN_INTERVAL_MS = 5 * 60 * 1000L;
-    private long lastCollapsibleRequestAt = 0L;
-    private long lastPausedAt = 0L;
+    private static final String NATIVE_VITRIN_AD_UNIT_ID = "ca-app-pub-6369758923216272/9669761322";
+    private static final String NATIVE_KATEGORI_AD_UNIT_ID = "ca-app-pub-6369758923216272/2969842796";
+    private static final String NATIVE_FEED_AD_UNIT_ID = "ca-app-pub-6369758923216272/7043597984";
+
+    private static class NativeSlotEntry {
+        final String slotId;
+        final String adUnitId;
+        final boolean isGridCard;
+        final int defaultCssHeight;
+        NativeAd nativeAd;
+        NativeAdView adView;
+        boolean loading;
+        boolean visibleInDom;
+        float docLeftPx;
+        float docTopPx;
+        int widthPx;
+        int heightPx;
+
+        NativeSlotEntry(String slotId, String adUnitId, boolean isGridCard, int defaultCssHeight) {
+            this.slotId = slotId;
+            this.adUnitId = adUnitId;
+            this.isGridCard = isGridCard;
+            this.defaultCssHeight = defaultCssHeight;
+        }
+    }
+
+    private final Map<String, NativeSlotEntry> nativeSlots = new LinkedHashMap<>();
+    private boolean pageReady = false;
+    private boolean overlayBlockedByPopup = false;
+    private int overlayTopMarginPx = 0;
+    private int overlayBottomMarginPx = 0;
 
     // Firebase Analytics (Google Analytics uygulama istatistikleri)
     private FirebaseAnalytics analytics;
@@ -64,7 +107,6 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Android 15/16 modern Edge-to-Edge (desteği sonlandırılmış setStatusBarColor olmadan)
         EdgeToEdge.enable(
             this,
             SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -80,10 +122,14 @@ public class MainActivity extends AppCompatActivity {
 
         webView = findViewById(R.id.webView);
         progressBar = findViewById(R.id.progressBar);
+        adContainer = findViewById(R.id.adContainer);
+        nativeAdOverlay = findViewById(R.id.nativeAdOverlay);
+        if (nativeAdOverlay != null) {
+            nativeAdOverlay.setTargetWebView(webView);
+        }
 
-        // Android 15/16 Edge-to-Edge Güvenli Alanı:
-        // Üst = 0: Web sitesinin rengi saatin arkasına kadar kesintisiz uzanır (Full Bleed)
-        // Alt = insets.bottom: Alt menü butonları telefonun Home/Back tuşlarının üstünde tertemiz durur
+        initNativeSlotDefinitions();
+
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mainRoot), (v, windowInsets) -> {
             Insets insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() |
@@ -93,7 +139,6 @@ public class MainActivity extends AppCompatActivity {
             return windowInsets;
         });
 
-        // Bildirim İzni İsteme (Android 13+) + Analytics: kullanıcının bildirim izni durumu
         OneSignal.getNotifications().requestPermission(true, Continue.with(r -> {
             try {
                 boolean granted = OneSignal.getNotifications().getPermission();
@@ -101,16 +146,18 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
         }));
 
-        // Google AdMob SDK Başlatma ve Alt Banner (Uyarlanabilir + Daralan) Yükleme
-        MobileAds.initialize(this, initializationStatus -> {});
-        adContainer = findViewById(R.id.adContainer);
-        if (adContainer != null) {
-            adContainer.post(() -> loadBanner(true));
-        }
-
         setupWebView();
 
-        // Geri tuşu yönetimi
+        // Sayfa açılış hızını hiç bekletmemek için AdMob SDK arka planda başlatılır
+        MobileAds.initialize(this, initializationStatus -> {
+            if (adContainer != null) {
+                adContainer.post(this::loadBanner);
+            }
+            if (pageReady) {
+                ensureNativeAdsLoaded();
+            }
+        });
+
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -123,10 +170,16 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Açılış URL'i çözümleme (Bildirim tıklaması, deep link veya ana sayfa)
         String openUrl = resolveTargetUrl(getIntent());
         trackOpenSource(getIntent(), openUrl);
         webView.loadUrl(openUrl);
+    }
+
+    private void initNativeSlotDefinitions() {
+        nativeSlots.put("vitrin", new NativeSlotEntry("vitrin", NATIVE_VITRIN_AD_UNIT_ID, false, 148));
+        nativeSlots.put("kategori", new NativeSlotEntry("kategori", NATIVE_KATEGORI_AD_UNIT_ID, false, 148));
+        nativeSlots.put("feed_9", new NativeSlotEntry("feed_9", NATIVE_FEED_AD_UNIT_ID, true, 286));
+        nativeSlots.put("feed_21", new NativeSlotEntry("feed_21", NATIVE_FEED_AD_UNIT_ID, true, 286));
     }
 
     // ===================== ANALYTICS YARDIMCILARI =====================
@@ -137,7 +190,6 @@ public class MainActivity extends AppCompatActivity {
         return s.length() > max ? s.substring(0, max) : s;
     }
 
-    /** GA4 kurallarına uygun olay adı: harf ile başlar, sadece a-z 0-9 _ , en fazla 40 karakter */
     private static String safeEventName(String name) {
         if (name == null) return "web_event";
         String n = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
@@ -151,14 +203,13 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
-    /** URL yolundan okunabilir ekran adı üretir (Analytics > Sayfalar ve ekranlar raporu için) */
     private static String screenNameFor(Uri uri) {
         String path = uri.getPath() == null ? "/" : uri.getPath();
         if (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
         if (path.isEmpty() || path.equals("/") || path.equals("/firsatlar")) return "Ana Sayfa";
         if (path.startsWith("/kategori/")) return "Kategori: " + path.substring(10);
         if (path.startsWith("/magaza/")) return "Mağaza: " + path.substring(8);
-        if (path.startsWith("/v/")) return "Ürün Detay"; // trackScreen() bunu ürün adıyla değiştirir
+        if (path.startsWith("/v/")) return "Ürün Detay";
         if (path.equals("/arsiv")) return "Arşiv";
         if (path.equals("/gizlilik") || path.equals("/kvkk")) return "Gizlilik Politikası";
         if (path.equals("/hakkimizda")) return "Hakkımızda";
@@ -167,7 +218,6 @@ public class MainActivity extends AppCompatActivity {
         return clip(path, 100);
     }
 
-    /** Sayfa başlığından site adı ekini temizler: "Ürün (100 TL) — İndirim Trendim" -> "Ürün (100 TL)" */
     private static String cleanTitle(String title) {
         if (title == null) return "";
         String t = title.trim();
@@ -182,7 +232,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             if (url == null || !url.contains("indirimtrendim.com")) return;
             long now = System.currentTimeMillis();
-            if (url.equals(lastTrackedUrl) && (now - lastTrackedAt) < 2000) return; // çift kaydı engelle
+            if (url.equals(lastTrackedUrl) && (now - lastTrackedAt) < 2000) return;
             lastTrackedUrl = url;
             lastTrackedAt = now;
 
@@ -192,7 +242,6 @@ public class MainActivity extends AppCompatActivity {
             String title = view != null ? view.getTitle() : null;
             if (title != null && (title.startsWith("http") || title.contains("indirimtrendim.com/"))) title = null;
 
-            // Ürün sayfaları: web sitesindeki gibi ürünün tam adıyla görünsün
             String pageType = "diger";
             if (path.startsWith("/v/")) {
                 pageType = "urun_detay";
@@ -215,7 +264,6 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
-    /** Dış bağlantı tıklamaları: mağaza (Amazon, Hepsiburada, N11...) ve sosyal medya */
     private void trackExternalLink(String url) {
         try {
             Uri uri = Uri.parse(url);
@@ -242,7 +290,6 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
-    /** Uygulamanın nereden açıldığını kaydeder (bildirim, link, normal açılış) */
     private void trackOpenSource(Intent intent, String url) {
         try {
             String source = "normal";
@@ -258,7 +305,6 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
-    /** Web sitesinden gelen JSON parametrelerini Bundle'a çevirir */
     private static Bundle jsonToBundle(String json) {
         Bundle b = new Bundle();
         if (json == null || json.trim().isEmpty()) return b;
@@ -279,7 +325,6 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
         return b;
     }
-
 
     public void loadTargetUrl(String url) {
         if (url != null && !url.trim().isEmpty() && webView != null) {
@@ -328,22 +373,24 @@ public class MainActivity extends AppCompatActivity {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        // Güvenlik: HTTPS sayfada güvensiz (http) betik yüklenmesin; görseller uyumluluk modunda yüklenmeye devam eder
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        // Gerçek uygulama sürümü User-Agent'a eklenir (site eski sürümlere güncelleme uyarısı gösterebilsin)
-        String appVersion = "1.0";
+
+        String appVersion = "1.1.8";
         try {
             appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {}
         settings.setUserAgentString(settings.getUserAgentString() + " IndirimTrendimApp/" + appVersion);
 
-        // Dokunma ve Tıklama Hızı Optimizasyonu (300ms gecikmeyi sıfırlar, Chrome gibi doğrudan tepki verir):
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setNeedInitialFocus(false);
 
-        // Web içinden yerel Android Paylaşım Intent'i ve Analytics olayları köprüsü:
+        // 60fps sıfır gecikmeli kaydırma senkronizasyonu
+        webView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            updateNativePositions(scrollX, scrollY);
+        });
+
         webView.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void logEvent(String name, String jsonParams) {
@@ -360,6 +407,11 @@ public class MainActivity extends AppCompatActivity {
             @android.webkit.JavascriptInterface
             public boolean hasAnalytics() {
                 return true;
+            }
+
+            @android.webkit.JavascriptInterface
+            public void updateNativeSlots(String payloadJson) {
+                runOnUiThread(() -> handleNativeSlotsUpdate(payloadJson));
             }
 
             @android.webkit.JavascriptInterface
@@ -386,11 +438,9 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                // Sitenin kendi linkleri uygulama içinde kalsın
                 if (url.startsWith("https://indirimtrendim.com") || url.startsWith("http://indirimtrendim.com")) {
                     return false;
                 }
-                // Harici linkler (WhatsApp, Telegram, Mağaza linkleri) dış uygulamada açılsın
                 trackExternalLink(url);
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -404,6 +454,8 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                pageReady = false;
+                hideAllNativeAdViews();
                 progressBar.setVisibility(View.VISIBLE);
             }
 
@@ -412,6 +464,14 @@ public class MainActivity extends AppCompatActivity {
                 super.onPageFinished(view, url);
                 progressBar.setVisibility(View.GONE);
                 trackScreen(view, url);
+                if (url != null && url.contains("indirimtrendim.com")) {
+                    pageReady = true;
+                    ensureNativeAdsLoaded();
+                    reactivateLoadedSlotsInWebView();
+                } else {
+                    pageReady = false;
+                    hideAllNativeAdViews();
+                }
             }
         });
 
@@ -435,21 +495,242 @@ public class MainActivity extends AppCompatActivity {
         loadTargetUrl(target);
     }
 
-    // ===================== ADMOB BANNER (Uyarlanabilir + Daralan) =====================
+    // ===================== ADMOB YEREL GELİŞMİŞ (NATIVE ADVANCED) SİSTEMİ =====================
 
-    /** Ekran genişliğine göre uyarlanabilir (anchored adaptive) banner boyutu */
-    private AdSize getAdaptiveAdSize() {
+    private void hideAllNativeAdViews() {
+        for (NativeSlotEntry entry : nativeSlots.values()) {
+            entry.visibleInDom = false;
+            if (entry.adView != null) {
+                entry.adView.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void ensureNativeAdsLoaded() {
+        for (NativeSlotEntry entry : nativeSlots.values()) {
+            if (entry.nativeAd == null && !entry.loading) {
+                loadSingleNativeSlot(entry);
+            }
+        }
+    }
+
+    private void reactivateLoadedSlotsInWebView() {
+        for (NativeSlotEntry entry : nativeSlots.values()) {
+            if (entry.nativeAd != null && entry.adView != null) {
+                activateSlotInWebView(entry);
+            }
+        }
+    }
+
+    private void activateSlotInWebView(NativeSlotEntry entry) {
+        if (webView == null || !pageReady) return;
+        String js = "if(window.__activateNativeSlot){window.__activateNativeSlot('"
+                + entry.slotId + "'," + entry.defaultCssHeight + ");}";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private void loadSingleNativeSlot(final NativeSlotEntry entry) {
+        entry.loading = true;
+        AdLoader adLoader = new AdLoader.Builder(this, entry.adUnitId)
+                .forNativeAd(nativeAd -> {
+                    entry.loading = false;
+                    if (isDestroyed() || isFinishing()) {
+                        nativeAd.destroy();
+                        return;
+                    }
+                    if (entry.nativeAd != null) {
+                        entry.nativeAd.destroy();
+                    }
+                    entry.nativeAd = nativeAd;
+                    bindNativeAdEntry(entry, nativeAd);
+                    if (pageReady) {
+                        activateSlotInWebView(entry);
+                    }
+                })
+                .withAdListener(new AdListener() {
+                    @Override
+                    public void onAdFailedToLoad(LoadAdError adError) {
+                        entry.loading = false;
+                        if (webView != null) {
+                            webView.evaluateJavascript(
+                                    "if(window.__hideNativeSlot){window.__hideNativeSlot('" + entry.slotId + "');}",
+                                    null
+                            );
+                        }
+                    }
+                })
+                .withNativeAdOptions(new NativeAdOptions.Builder()
+                        .setAdChoicesPlacement(NativeAdOptions.ADCHOICES_TOP_RIGHT)
+                        .build())
+                .build();
+
+        adLoader.loadAd(new AdRequest.Builder().build());
+    }
+
+    private void bindNativeAdEntry(NativeSlotEntry entry, NativeAd nativeAd) {
+        if (nativeAdOverlay == null) return;
+        if (entry.adView != null) {
+            nativeAdOverlay.removeView(entry.adView);
+        }
+        int layoutRes = entry.isGridCard ? R.layout.native_ad_grid_card : R.layout.native_ad_horizontal;
+        NativeAdView adView = (NativeAdView) LayoutInflater.from(this).inflate(layoutRes, nativeAdOverlay, false);
+
+        MediaView mediaView = adView.findViewById(R.id.ad_media);
+        TextView headlineView = adView.findViewById(R.id.ad_headline);
+        TextView bodyView = adView.findViewById(R.id.ad_body);
+        Button ctaView = adView.findViewById(R.id.ad_call_to_action);
+        ImageView iconView = adView.findViewById(R.id.ad_app_icon);
+        TextView advertiserView = adView.findViewById(R.id.ad_advertiser);
+
+        adView.setMediaView(mediaView);
+        adView.setHeadlineView(headlineView);
+        adView.setBodyView(bodyView);
+        adView.setCallToActionView(ctaView);
+        adView.setIconView(iconView);
+        adView.setAdvertiserView(advertiserView);
+
+        if (mediaView != null && nativeAd.getMediaContent() != null) {
+            mediaView.setMediaContent(nativeAd.getMediaContent());
+        }
+        if (headlineView != null) {
+            headlineView.setText(nativeAd.getHeadline());
+        }
+        if (bodyView != null) {
+            if (nativeAd.getBody() != null && !nativeAd.getBody().trim().isEmpty()) {
+                bodyView.setText(nativeAd.getBody());
+                bodyView.setVisibility(View.VISIBLE);
+            } else {
+                bodyView.setVisibility(View.INVISIBLE);
+            }
+        }
+        if (ctaView != null) {
+            if (nativeAd.getCallToAction() != null && !nativeAd.getCallToAction().trim().isEmpty()) {
+                ctaView.setText(nativeAd.getCallToAction());
+                ctaView.setVisibility(View.VISIBLE);
+            } else {
+                ctaView.setVisibility(View.GONE);
+            }
+        }
+        if (iconView != null) {
+            if (nativeAd.getIcon() != null && nativeAd.getIcon().getDrawable() != null) {
+                iconView.setImageDrawable(nativeAd.getIcon().getDrawable());
+                iconView.setVisibility(View.VISIBLE);
+            } else {
+                iconView.setVisibility(View.GONE);
+            }
+        }
+        if (advertiserView != null) {
+            if (nativeAd.getAdvertiser() != null && !nativeAd.getAdvertiser().trim().isEmpty()) {
+                advertiserView.setText(nativeAd.getAdvertiser());
+                advertiserView.setVisibility(View.VISIBLE);
+            } else {
+                advertiserView.setVisibility(View.GONE);
+            }
+        }
+
+        adView.setNativeAd(nativeAd);
+        adView.setVisibility(View.GONE);
+        entry.adView = adView;
+        nativeAdOverlay.addView(adView, new FrameLayout.LayoutParams(1, 1));
+    }
+
+    private void handleNativeSlotsUpdate(String payloadJson) {
+        if (payloadJson == null || webView == null || nativeAdOverlay == null) return;
+        try {
+            JSONObject obj = new JSONObject(payloadJson);
+            double vw = obj.optDouble("viewportWidth", 360.0);
+            double topSafeCss = obj.optDouble("topSafeCss", 58.0);
+            double bottomSafeCss = obj.optDouble("bottomSafeCss", 0.0);
+            overlayBlockedByPopup = obj.optBoolean("overlayHidden", false);
+
+            float scale = (vw > 0 && webView.getWidth() > 0)
+                    ? ((float) webView.getWidth() / (float) vw)
+                    : getResources().getDisplayMetrics().density;
+
+            int newTopMargin = Math.max(0, Math.round((float) topSafeCss * scale));
+            int newBottomMargin = Math.max(0, Math.round((float) bottomSafeCss * scale));
+            if (newTopMargin != overlayTopMarginPx || newBottomMargin != overlayBottomMarginPx) {
+                overlayTopMarginPx = newTopMargin;
+                overlayBottomMarginPx = newBottomMargin;
+                RelativeLayout.LayoutParams rlp = (RelativeLayout.LayoutParams) nativeAdOverlay.getLayoutParams();
+                rlp.topMargin = overlayTopMarginPx;
+                rlp.bottomMargin = overlayBottomMarginPx;
+                nativeAdOverlay.setLayoutParams(rlp);
+            }
+
+            JSONArray arr = obj.optJSONArray("slots");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject s = arr.getJSONObject(i);
+                    String id = s.optString("id", "");
+                    NativeSlotEntry entry = nativeSlots.get(id);
+                    if (entry == null) continue;
+
+                    boolean vis = s.optBoolean("visible", false);
+                    int wPx = Math.round((float) s.optDouble("width", 0.0) * scale);
+                    int hPx = Math.round((float) s.optDouble("height", 0.0) * scale);
+                    entry.docLeftPx = (float) s.optDouble("docLeft", 0.0) * scale;
+                    entry.docTopPx = (float) s.optDouble("docTop", 0.0) * scale;
+                    entry.visibleInDom = vis && wPx > 40 && hPx > 40;
+
+                    if (entry.adView != null && entry.visibleInDom) {
+                        if (entry.widthPx != wPx || entry.heightPx != hPx) {
+                            entry.widthPx = wPx;
+                            entry.heightPx = hPx;
+                            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(wPx, hPx);
+                            entry.adView.setLayoutParams(lp);
+                        }
+                    }
+                }
+            }
+            updateNativePositions(webView.getScrollX(), webView.getScrollY());
+        } catch (Exception ignored) {}
+    }
+
+    private void updateNativePositions(int scrollX, int scrollY) {
+        if (nativeAdOverlay == null) return;
+        int overlayH = nativeAdOverlay.getHeight();
+        if (overlayH <= 0 && webView != null) {
+            overlayH = webView.getHeight() - overlayTopMarginPx - overlayBottomMarginPx;
+        }
+        for (NativeSlotEntry entry : nativeSlots.values()) {
+            if (entry.adView == null) continue;
+            if (!pageReady || overlayBlockedByPopup || !entry.visibleInDom || entry.widthPx <= 0 || entry.heightPx <= 0) {
+                if (entry.adView.getVisibility() != View.GONE) {
+                    entry.adView.setVisibility(View.GONE);
+                }
+                continue;
+            }
+            float localX = entry.docLeftPx - scrollX;
+            float localY = entry.docTopPx - scrollY - overlayTopMarginPx;
+
+            if (localY + entry.heightPx < -20 || (overlayH > 0 && localY > overlayH + 20)) {
+                if (entry.adView.getVisibility() != View.GONE) {
+                    entry.adView.setVisibility(View.GONE);
+                }
+            } else {
+                if (entry.adView.getVisibility() != View.VISIBLE) {
+                    entry.adView.setVisibility(View.VISIBLE);
+                }
+                entry.adView.setTranslationX(localX);
+                entry.adView.setTranslationY(localY);
+            }
+        }
+    }
+
+    // ===================== ADMOB SABİT TAM GENİŞLİK ALT BANNER (AÇILMAYAN) =====================
+
+    private AdSize getFullWidthAdaptiveAdSize() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        float widthPx = (adContainer != null && adContainer.getWidth() > 0) ? adContainer.getWidth() : dm.widthPixels;
-        int adWidthDp = (int) (widthPx / dm.density);
+        float widthPx = dm.widthPixels;
+        if (adContainer != null && adContainer.getWidth() > widthPx) {
+            widthPx = adContainer.getWidth();
+        }
+        int adWidthDp = Math.max(320, (int) Math.ceil(widthPx / dm.density));
         return AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(this, adWidthDp);
     }
 
-    /**
-     * Alt bannerı yükler. collapsible=true ise ilk gösterimde büyük açılıp
-     * kullanıcı ✕'e basınca normal uyarlanabilir banner boyutuna küçülür (daralan banner).
-     */
-    private void loadBanner(boolean collapsible) {
+    private void loadBanner() {
         try {
             if (adContainer == null) return;
             if (adView != null) {
@@ -458,26 +739,21 @@ public class MainActivity extends AppCompatActivity {
             }
             adView = new AdView(this);
             adView.setAdUnitId(BANNER_AD_UNIT_ID);
-            adView.setAdSize(getAdaptiveAdSize());
-            adContainer.addView(adView, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            adView.setAdSize(getFullWidthAdaptiveAdSize());
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+            );
+            adContainer.addView(adView, lp);
 
-            AdRequest.Builder builder = new AdRequest.Builder();
-            long now = System.currentTimeMillis();
-            if (collapsible && (now - lastCollapsibleRequestAt) >= COLLAPSIBLE_MIN_INTERVAL_MS) {
-                Bundle extras = new Bundle();
-                extras.putString("collapsible", "bottom");
-                extras.putString("collapsible_request_id", UUID.randomUUID().toString());
-                builder.addNetworkExtrasBundle(com.google.ads.mediation.admob.AdMobAdapter.class, extras);
-                lastCollapsibleRequestAt = now;
-            }
-            adView.loadAd(builder.build());
+            AdRequest adRequest = new AdRequest.Builder().build();
+            adView.loadAd(adRequest);
         } catch (Exception ignored) {}
     }
 
     @Override
     protected void onPause() {
-        lastPausedAt = System.currentTimeMillis();
         if (adView != null) adView.pause();
         super.onPause();
     }
@@ -486,16 +762,18 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (adView != null) adView.resume();
-        // Uygulamaya en az 5 dk sonra dönüldüyse yeni (daralan) banner iste
-        if (lastPausedAt > 0 && (System.currentTimeMillis() - lastPausedAt) >= COLLAPSIBLE_MIN_INTERVAL_MS) {
-            loadBanner(true);
-        }
     }
 
     @Override
     protected void onDestroy() {
         if (adView != null) {
             adView.destroy();
+        }
+        for (NativeSlotEntry entry : nativeSlots.values()) {
+            if (entry.nativeAd != null) {
+                entry.nativeAd.destroy();
+                entry.nativeAd = null;
+            }
         }
         if (instance == this) {
             instance = null;

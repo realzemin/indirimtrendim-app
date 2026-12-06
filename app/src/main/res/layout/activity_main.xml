@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout 
+<RelativeLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:ads="http://schemas.android.com/apk/res-auto"
     android:id="@+id/mainRoot"
@@ -15,21 +15,43 @@
         android:progressDrawable="@drawable/progress_bar"
         android:visibility="gone" />
 
-    <!-- Google AdMob Sabit Alt Banner (Canlı Ad Unit ID) -->
-    <!-- Uyarlanabilir + Daralan banner kodla (MainActivity.loadBanner) bu kutuya eklenir -->
-    <FrameLayout
-        android:id="@+id/adContainer"
+    <!-- Google AdMob Sabit Alt Banner (Açılmayan, Altı Komple Kapatan Tam Genişlik Şerit) -->
+    <LinearLayout
+        android:id="@+id/adBottomWrapper"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:layout_centerHorizontal="true" />
+        android:background="#FFFFFF"
+        android:orientation="vertical">
 
-    <!-- WebView: Alttaki reklamın hemen üstünde biter, asla alttaki butonları örtmez -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#E2E8F0" />
+
+        <FrameLayout
+            android:id="@+id/adContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#FFFFFF" />
+    </LinearLayout>
+
+    <!-- WebView: Alttaki sabit reklam şeridinin hemen üstünde biter -->
     <WebView
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@id/progressBar"
-        android:layout_above="@id/adContainer" />
+        android:layout_above="@id/adBottomWrapper" />
+
+    <!-- Sayfa İçi Sabit Yuvalara Kilitli AdMob Yerel Gelişmiş (NativeAdView) Katmanı -->
+    <com.indirimtrendim.app.NativeScrollPassThroughLayout
+        android:id="@+id/nativeAdOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_below="@id/progressBar"
+        android:layout_above="@id/adBottomWrapper"
+        android:clipChildren="true"
+        android:clipToPadding="true" />
 
 </RelativeLayout>
