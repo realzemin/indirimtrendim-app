@@ -127,6 +127,9 @@ public class MainActivity extends AppCompatActivity {
         nativeAdOverlay = findViewById(R.id.nativeAdOverlay);
         if (nativeAdOverlay != null) {
             nativeAdOverlay.setTargetWebView(webView);
+            float d = getResources().getDisplayMetrics().density;
+            overlayTopMarginPx = Math.round(64f * d);
+            overlayBottomMarginPx = Math.round(58f * d);
         }
 
         initNativeSlotDefinitions();
@@ -674,8 +677,9 @@ public class MainActivity extends AppCompatActivity {
         try {
             JSONObject obj = new JSONObject(payloadJson);
             double vw = obj.optDouble("viewportWidth", 360.0);
-            double topSafeCss = obj.optDouble("topSafeCss", 58.0);
-            double bottomSafeCss = obj.optDouble("bottomSafeCss", 0.0);
+            double topSafeCss = Math.max(62.0, obj.optDouble("topSafeCss", 64.0));
+            double rawBottomCss = obj.optDouble("bottomSafeCss", 58.0);
+            double bottomSafeCss = (vw < 640.0) ? Math.max(58.0, rawBottomCss) : rawBottomCss;
             overlayBlockedByPopup = obj.optBoolean("overlayHidden", false);
 
             float scale = (vw > 0 && webView.getWidth() > 0)

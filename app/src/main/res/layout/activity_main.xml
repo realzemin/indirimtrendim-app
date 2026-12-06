@@ -51,6 +51,8 @@
         android:layout_height="match_parent"
         android:layout_below="@id/progressBar"
         android:layout_above="@id/adBottomWrapper"
+        android:layout_marginTop="64dp"
+        android:layout_marginBottom="58dp"
         android:clipChildren="true"
         android:clipToPadding="true" />
 

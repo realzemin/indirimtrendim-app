@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
+import android.view.ViewOutlineProvider;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
@@ -35,6 +36,8 @@ public class NativeScrollPassThroughLayout extends FrameLayout {
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClipChildren(true);
         setClipToPadding(true);
+        setOutlineProvider(ViewOutlineProvider.BOUNDS);
+        setClipToOutline(true);
     }
 
     public void setTargetWebView(WebView webView) {
