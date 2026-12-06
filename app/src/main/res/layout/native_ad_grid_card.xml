@@ -81,18 +81,25 @@
             android:textColor="#64748B"
             android:textSize="11sp" />
 
-        <Button
+        <!-- Sıfır iç-kesilme garantili, tam ortalanmış net CTA butonu -->
+        <TextView
             android:id="@+id/ad_call_to_action"
             android:layout_width="match_parent"
-            android:layout_height="36dp"
+            android:layout_height="38dp"
             android:layout_marginTop="6dp"
             android:background="@drawable/bg_native_cta"
-            android:minHeight="0dp"
-            android:stateListAnimator="@null"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:paddingLeft="10dp"
+            android:paddingTop="0dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="0dp"
+            android:singleLine="true"
             android:text="Fırsatı Gör"
-            android:textAllCaps="false"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 </com.google.android.gms.ads.nativead.NativeAdView>

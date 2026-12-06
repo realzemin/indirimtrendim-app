@@ -15,7 +15,6 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
@@ -95,6 +94,8 @@ public class MainActivity extends AppCompatActivity {
 
     private final Map<String, NativeSlotEntry> nativeSlots = new LinkedHashMap<>();
     private boolean pageReady = false;
+    private String currentPageUrl = "";
+    private boolean deepFeedTriggered = false;
     private boolean overlayBlockedByPopup = false;
     private int overlayTopMarginPx = 0;
     private int overlayBottomMarginPx = 0;
@@ -176,10 +177,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void initNativeSlotDefinitions() {
-        nativeSlots.put("vitrin", new NativeSlotEntry("vitrin", NATIVE_VITRIN_AD_UNIT_ID, false, 148));
-        nativeSlots.put("kategori", new NativeSlotEntry("kategori", NATIVE_KATEGORI_AD_UNIT_ID, false, 148));
-        nativeSlots.put("feed_9", new NativeSlotEntry("feed_9", NATIVE_FEED_AD_UNIT_ID, true, 286));
-        nativeSlots.put("feed_21", new NativeSlotEntry("feed_21", NATIVE_FEED_AD_UNIT_ID, true, 286));
+        nativeSlots.put("vitrin", new NativeSlotEntry("vitrin", NATIVE_VITRIN_AD_UNIT_ID, false, 156));
+        nativeSlots.put("kategori", new NativeSlotEntry("kategori", NATIVE_KATEGORI_AD_UNIT_ID, false, 156));
+        for (int i = 1; i <= 8; i++) {
+            String key = "feed_" + i;
+            nativeSlots.put(key, new NativeSlotEntry(key, NATIVE_FEED_AD_UNIT_ID, true, 292));
+        }
     }
 
     // ===================== ANALYTICS YARDIMCILARI =====================
@@ -386,9 +389,14 @@ public class MainActivity extends AppCompatActivity {
         settings.setDisplayZoomControls(false);
         settings.setNeedInitialFocus(false);
 
-        // 60fps sıfır gecikmeli kaydırma senkronizasyonu
+        // 60fps sıfır gecikmeli kaydırma senkronizasyonu + aşağı indikçe ek 6'lı kartları yükleme
+        final float scrollTriggerPx = 250f * getResources().getDisplayMetrics().density;
         webView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
             updateNativePositions(scrollX, scrollY);
+            if (!deepFeedTriggered && pageReady && scrollY > scrollTriggerPx) {
+                deepFeedTriggered = true;
+                ensureDeepFeedAdsLoaded();
+            }
         });
 
         webView.addJavascriptInterface(new Object() {
@@ -465,6 +473,8 @@ public class MainActivity extends AppCompatActivity {
                 progressBar.setVisibility(View.GONE);
                 trackScreen(view, url);
                 if (url != null && url.contains("indirimtrendim.com")) {
+                    currentPageUrl = url;
+                    deepFeedTriggered = false;
                     pageReady = true;
                     ensureNativeAdsLoaded();
                     reactivateLoadedSlotsInWebView();
@@ -506,24 +516,49 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private boolean isSlotAllowedOnCurrentPage(String slotId) {
+        boolean isVitrinPage = currentPageUrl != null && currentPageUrl.contains("/v/");
+        if ("vitrin".equals(slotId)) return isVitrinPage;
+        if ("kategori".equals(slotId)) return !isVitrinPage;
+        return true;
+    }
+
     private void ensureNativeAdsLoaded() {
-        for (NativeSlotEntry entry : nativeSlots.values()) {
-            if (entry.nativeAd == null && !entry.loading) {
-                loadSingleNativeSlot(entry);
+        boolean isVitrinPage = currentPageUrl != null && currentPageUrl.contains("/v/");
+        String topSlot = isVitrinPage ? "vitrin" : "kategori";
+        NativeSlotEntry topEntry = nativeSlots.get(topSlot);
+        if (topEntry != null && topEntry.nativeAd == null && !topEntry.loading) {
+            loadSingleNativeSlot(topEntry);
+        }
+        // İlk 3 adet 6'lı ürün arası kartı hemen arka planda yükle (6., 12., 18. ürünler)
+        for (int i = 1; i <= 3; i++) {
+            NativeSlotEntry fe = nativeSlots.get("feed_" + i);
+            if (fe != null && fe.nativeAd == null && !fe.loading) {
+                loadSingleNativeSlot(fe);
+            }
+        }
+    }
+
+    private void ensureDeepFeedAdsLoaded() {
+        // Kullanıcı aşağı kaydırdığında kalan 6'lı aralık kartlarını (24..48. ürünler) yükle
+        for (int i = 4; i <= 8; i++) {
+            NativeSlotEntry fe = nativeSlots.get("feed_" + i);
+            if (fe != null && fe.nativeAd == null && !fe.loading) {
+                loadSingleNativeSlot(fe);
             }
         }
     }
 
     private void reactivateLoadedSlotsInWebView() {
         for (NativeSlotEntry entry : nativeSlots.values()) {
-            if (entry.nativeAd != null && entry.adView != null) {
+            if (entry.nativeAd != null && entry.adView != null && isSlotAllowedOnCurrentPage(entry.slotId)) {
                 activateSlotInWebView(entry);
             }
         }
     }
 
     private void activateSlotInWebView(NativeSlotEntry entry) {
-        if (webView == null || !pageReady) return;
+        if (webView == null || !pageReady || !isSlotAllowedOnCurrentPage(entry.slotId)) return;
         String js = "if(window.__activateNativeSlot){window.__activateNativeSlot('"
                 + entry.slotId + "'," + entry.defaultCssHeight + ");}";
         webView.evaluateJavascript(js, null);
@@ -578,7 +613,7 @@ public class MainActivity extends AppCompatActivity {
         MediaView mediaView = adView.findViewById(R.id.ad_media);
         TextView headlineView = adView.findViewById(R.id.ad_headline);
         TextView bodyView = adView.findViewById(R.id.ad_body);
-        Button ctaView = adView.findViewById(R.id.ad_call_to_action);
+        TextView ctaView = adView.findViewById(R.id.ad_call_to_action);
         ImageView iconView = adView.findViewById(R.id.ad_app_icon);
         TextView advertiserView = adView.findViewById(R.id.ad_advertiser);
 
