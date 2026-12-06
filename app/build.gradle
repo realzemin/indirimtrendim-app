@@ -11,8 +11,8 @@ android {
         applicationId "com.indirimtrendim.app"
         minSdk 24
         targetSdk 36
-        versionCode 21
-        versionName "1.2.0"
+        versionCode 22
+        versionName "1.2.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,6 +49,7 @@ dependencies {
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.webkit:webkit:1.10.0'
     implementation 'androidx.activity:activity:1.8.2'
+    implementation 'androidx.work:work-runtime:2.9.0'
 
     // OneSignal SDK v5
     implementation 'com.onesignal:OneSignal:[5.0.0, 5.99.99]'

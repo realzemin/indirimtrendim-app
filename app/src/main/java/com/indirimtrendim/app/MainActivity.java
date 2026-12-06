@@ -120,6 +120,7 @@ public class MainActivity extends AppCompatActivity {
 
         analytics = FirebaseAnalytics.getInstance(this);
         analytics.setAnalyticsCollectionEnabled(true);
+        InstallHeartbeatWorker.sendPingAsync(this);
 
         webView = findViewById(R.id.webView);
         progressBar = findViewById(R.id.progressBar);

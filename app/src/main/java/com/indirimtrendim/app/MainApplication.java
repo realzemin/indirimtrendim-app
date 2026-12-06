@@ -18,6 +18,9 @@ public class MainApplication extends Application {
         OneSignal.getDebug().setLogLevel(LogLevel.WARN);
         OneSignal.initWithContext(this, ONESIGNAL_APP_ID);
 
+        // Günde 1 kez sessiz yüklü cihaz sinyali (WorkManager)
+        InstallHeartbeatWorker.schedule(this);
+
         // Bildirime tıklandığında linki doğrudan uygulama içinde aç
         OneSignal.getNotifications().addClickListener(event -> {
             String targetUrl = null;
