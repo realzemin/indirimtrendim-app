@@ -1,30 +1,51 @@
 package com.indirimtrendim.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -102,6 +123,12 @@ public class MainActivity extends AppCompatActivity {
 
     // Firebase Analytics (Google Analytics uygulama istatistikleri)
     private FirebaseAnalytics analytics;
+    private static final String PREFS_NAME = "it_install_prefs";
+    private static final String KEY_NOTIF_ASKED = "notif_system_asked";
+    private static final String KEY_NOTIF_DISMISSED_AT = "notif_pre_prompt_dismissed_at";
+    private Dialog notifPromptDialog;
+    private boolean openedNotifSettings = false;
+
     private String lastTrackedUrl = "";
     private long lastTrackedAt = 0L;
 
@@ -144,12 +171,12 @@ public class MainActivity extends AppCompatActivity {
             return windowInsets;
         });
 
-        OneSignal.getNotifications().requestPermission(true, Continue.with(r -> {
-            try {
-                boolean granted = OneSignal.getNotifications().getPermission();
-                if (analytics != null) analytics.setUserProperty("bildirim_izni", granted ? "acik" : "kapali");
-            } catch (Exception ignored) {}
-        }));
+        // Renkli bildirim teşvik ekranı (izin kapalıysa göster; sistem engelli ise Ayarlar'a tek dokunuşla yönlendir)
+        if (adContainer != null) {
+            adContainer.postDelayed(this::maybeShowColorfulNotifPrompt, 750);
+        } else {
+            maybeShowColorfulNotifPrompt();
+        }
 
         setupWebView();
 
@@ -802,6 +829,328 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (adView != null) adView.resume();
+        try {
+            // Uygulama açıldığında eski OneSignal bildirimlerini temizle (tekrar geri gelmesin)
+            OneSignal.getNotifications().clearAllNotifications();
+        } catch (Exception ignored) {}
+
+        if (openedNotifSettings) {
+            openedNotifSettings = false;
+            if (isNotificationPermissionGranted()) {
+                try {
+                    OneSignal.getNotifications().requestPermission(false, Continue.none());
+                } catch (Exception ignored) {}
+                if (notifPromptDialog != null && notifPromptDialog.isShowing()) {
+                    notifPromptDialog.dismiss();
+                }
+                InstallHeartbeatWorker.sendPingAsync(this);
+                Toast.makeText(this, "🔔 Harika! Anlık indirim bildirimleri açıldı!", Toast.LENGTH_LONG).show();
+                try {
+                    if (analytics != null) analytics.setUserProperty("bildirim_izni", "acik");
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    // ===================== RENKLİ BİLDİRİM İZİN VE AYARLAR EKRANI =====================
+
+    private boolean isNotificationPermissionGranted() {
+        try {
+            boolean osPerm = OneSignal.getNotifications().getPermission();
+            boolean sysPerm = NotificationManagerCompat.from(this).areNotificationsEnabled();
+            if (Build.VERSION.SDK_INT >= 33) {
+                boolean postPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+                return postPerm && sysPerm && osPerm;
+            }
+            return sysPerm && osPerm;
+        } catch (Exception e) {
+            return NotificationManagerCompat.from(this).areNotificationsEnabled();
+        }
+    }
+
+    private int dp(int val) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, val, getResources().getDisplayMetrics()));
+    }
+
+    private void openAppNotificationSettings() {
+        openedNotifSettings = true;
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", getPackageName(), null));
+            }
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", getPackageName(), null));
+                startActivity(fallback);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void maybeShowColorfulNotifPrompt() {
+        if (isFinishing() || isDestroyed()) return;
+        if (isNotificationPermissionGranted()) {
+            try {
+                if (analytics != null) analytics.setUserProperty("bildirim_izni", "acik");
+            } catch (Exception ignored) {}
+            return;
+        }
+
+        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        long lastDismissed = sp.getLong(KEY_NOTIF_DISMISSED_AT, 0L);
+        if (lastDismissed > 0L && (System.currentTimeMillis() - lastDismissed) < 24L * 60L * 60L * 1000L) {
+            return;
+        }
+
+        boolean alreadyAsked = sp.getBoolean(KEY_NOTIF_ASKED, false);
+        boolean permanentlyDenied = false;
+        if (Build.VERSION.SDK_INT >= 33) {
+            boolean postMissing = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED;
+            boolean rationale = ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS);
+            permanentlyDenied = postMissing && alreadyAsked && !rationale;
+        } else {
+            permanentlyDenied = !NotificationManagerCompat.from(this).areNotificationsEnabled();
+        }
+
+        showColorfulNotifPromptDialog(permanentlyDenied);
+    }
+
+    private void showColorfulNotifPromptDialog(boolean forceSettingsRedirect) {
+        if (isFinishing() || isDestroyed()) return;
+        if (notifPromptDialog != null && notifPromptDialog.isShowing()) {
+            notifPromptDialog.dismiss();
+        }
+
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+
+        LinearLayout rootCard = new LinearLayout(this);
+        rootCard.setOrientation(LinearLayout.VERTICAL);
+        rootCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        rootCard.setPadding(dp(22), dp(24), dp(22), dp(18));
+
+        GradientDrawable cardBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#1E1B4B"), Color.parseColor("#4C1D95"), Color.parseColor("#3B0764")}
+        );
+        cardBg.setCornerRadius(dp(26));
+        cardBg.setStroke(dp(2), Color.parseColor("#F59E0B"));
+        rootCard.setBackground(cardBg);
+
+        // Parlayan Zil Rozeti
+        TextView bellBadge = new TextView(this);
+        bellBadge.setText("🔔");
+        bellBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
+        bellBadge.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(dp(74), dp(74));
+        bellLp.bottomMargin = dp(14);
+        bellBadge.setLayoutParams(bellLp);
+        GradientDrawable bellBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#FBBF24"), Color.parseColor("#EA580C")}
+        );
+        bellBg.setShape(GradientDrawable.OVAL);
+        bellBg.setStroke(dp(2), Color.parseColor("#FEF08A"));
+        bellBadge.setBackground(bellBg);
+        rootCard.addView(bellBadge);
+
+        // Başlık
+        TextView titleView = new TextView(this);
+        titleView.setText("🔥 Anlık Fiyat Hatalarını &\nGizli İndirimleri Kaçırma!");
+        titleView.setTextColor(Color.parseColor("#FDE68A"));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(10);
+        titleView.setLayoutParams(titleLp);
+        rootCard.addView(titleView);
+
+        // Açıklama (Seçenek 1 metni)
+        String fullBody = "Amazon, Hepsiburada ve N11'de stokları dakikalar içinde tükenen gerçek dip fiyatlar düştüğünde ilk senin telefonuna haber verelim. Gereksiz mesaj yok, sadece en büyük fırsatlar!";
+        SpannableString bodySpan = new SpannableString(fullBody);
+        String boldPart = "ilk senin telefonuna";
+        int idx = fullBody.indexOf(boldPart);
+        if (idx >= 0) {
+            bodySpan.setSpan(new StyleSpan(Typeface.BOLD), idx, idx + boldPart.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        TextView bodyView = new TextView(this);
+        bodyView.setText(bodySpan);
+        bodyView.setTextColor(Color.parseColor("#E2E8F0"));
+        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        bodyView.setGravity(Gravity.CENTER);
+        bodyView.setLineSpacing(dp(3), 1.1f);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bodyLp.bottomMargin = dp(14);
+        bodyView.setLayoutParams(bodyLp);
+        rootCard.addView(bodyView);
+
+        // Öne Çıkan Özellik Rozetleri
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(16);
+        chipRow.setLayoutParams(rowLp);
+
+        String[] chips = {"⚡ Dip Fiyatlar", "🛍️ Kuponlar", "🔕 Sıfır Spam"};
+        for (int i = 0; i < chips.length; i++) {
+            TextView ch = new TextView(this);
+            ch.setText(chips[i]);
+            ch.setTextColor(Color.parseColor("#FDE68A"));
+            ch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            ch.setTypeface(Typeface.DEFAULT_BOLD);
+            ch.setPadding(dp(9), dp(5), dp(9), dp(5));
+            GradientDrawable chBg = new GradientDrawable();
+            chBg.setColor(Color.parseColor("#2E1065"));
+            chBg.setCornerRadius(dp(99));
+            chBg.setStroke(dp(1), Color.parseColor("#A855F7"));
+            ch.setBackground(chBg);
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) chLp.leftMargin = dp(6);
+            ch.setLayoutParams(chLp);
+            chipRow.addView(ch);
+        }
+        rootCard.addView(chipRow);
+
+        if (forceSettingsRedirect) {
+            TextView warnTxt = new TextView(this);
+            warnTxt.setText("⚠️ Bildirimlerin daha önce kapatılmış. Ayarlardan tek dokunuşla açabilirsin:");
+            warnTxt.setTextColor(Color.parseColor("#FDBA74"));
+            warnTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            warnTxt.setTypeface(Typeface.DEFAULT_BOLD);
+            warnTxt.setGravity(Gravity.CENTER);
+            warnTxt.setPadding(dp(10), dp(8), dp(10), dp(8));
+            GradientDrawable warnBg = new GradientDrawable();
+            warnBg.setColor(Color.parseColor("#451A03"));
+            warnBg.setCornerRadius(dp(12));
+            warnBg.setStroke(dp(1), Color.parseColor("#F97316"));
+            warnTxt.setBackground(warnBg);
+            LinearLayout.LayoutParams warnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            warnLp.bottomMargin = dp(12);
+            warnTxt.setLayoutParams(warnLp);
+            rootCard.addView(warnTxt);
+        }
+
+        // Ana Buton: İzin Ver veya Ayarlara Git
+        Button allowBtn = new Button(this);
+        allowBtn.setAllCaps(false);
+        allowBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        allowBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        allowBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
+        if (forceSettingsRedirect) {
+            allowBtn.setText("⚙️ Tek Dokunuşla Ayarlardan Bildirimleri Aç");
+            allowBtn.setTextColor(Color.parseColor("#0F172A"));
+            GradientDrawable btnBg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#FBBF24"), Color.parseColor("#F97316")}
+            );
+            btnBg.setCornerRadius(dp(16));
+            allowBtn.setBackground(btnBg);
+        } else {
+            allowBtn.setText("✅ Fırsatları Kaçırmayayım (Bildirimleri Aç)");
+            allowBtn.setTextColor(Color.WHITE);
+            GradientDrawable btnBg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#10B981"), Color.parseColor("#059669")}
+            );
+            btnBg.setCornerRadius(dp(16));
+            allowBtn.setBackground(btnBg);
+        }
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.bottomMargin = dp(8);
+        allowBtn.setLayoutParams(btnLp);
+        rootCard.addView(allowBtn);
+
+        // İkincil Buton: Şimdi Değil
+        TextView laterBtn = new TextView(this);
+        laterBtn.setText("Şimdi Değil");
+        laterBtn.setTextColor(Color.parseColor("#94A3B8"));
+        laterBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        laterBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        laterBtn.setGravity(Gravity.CENTER);
+        laterBtn.setPadding(dp(12), dp(8), dp(12), dp(4));
+        rootCard.addView(laterBtn);
+
+        allowBtn.setOnClickListener(v -> {
+            if (forceSettingsRedirect) {
+                dialog.dismiss();
+                openAppNotificationSettings();
+                return;
+            }
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_NOTIF_ASKED, true)
+                    .remove(KEY_NOTIF_DISMISSED_AT)
+                    .apply();
+            final long startedAt = System.currentTimeMillis();
+            dialog.dismiss();
+            try {
+                OneSignal.getNotifications().requestPermission(true, Continue.with(r -> runOnUiThread(() -> {
+                    boolean granted = false;
+                    try {
+                        granted = OneSignal.getNotifications().getPermission();
+                    } catch (Exception ignored) {}
+                    try {
+                        if (analytics != null) analytics.setUserProperty("bildirim_izni", granted ? "acik" : "kapali");
+                    } catch (Exception ignored) {}
+                    InstallHeartbeatWorker.sendPingAsync(MainActivity.this);
+                    if (granted) {
+                        Toast.makeText(MainActivity.this, "🔔 Harika! Anlık fırsat bildirimleri açıldı!", Toast.LENGTH_SHORT).show();
+                    } else {
+                        long elapsed = System.currentTimeMillis() - startedAt;
+                        // Sistem penceresi daha önceki kalıcı red sebebiyle hiç açılmadıysa Ayarlar modunu göster
+                        if (elapsed < 450 && !isFinishing() && !isDestroyed()) {
+                            showColorfulNotifPromptDialog(true);
+                        }
+                    }
+                })));
+            } catch (Exception e) {
+                openAppNotificationSettings();
+            }
+        });
+
+        laterBtn.setOnClickListener(v -> {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putLong(KEY_NOTIF_DISMISSED_AT, System.currentTimeMillis())
+                    .apply();
+            dialog.dismiss();
+        });
+
+        dialog.setOnShowListener(d -> {
+            overlayBlockedByPopup = true;
+            updateNativePositions(webView != null ? webView.getScrollX() : 0, webView != null ? webView.getScrollY() : 0);
+        });
+        dialog.setOnDismissListener(d -> {
+            overlayBlockedByPopup = false;
+            updateNativePositions(webView != null ? webView.getScrollX() : 0, webView != null ? webView.getScrollY() : 0);
+        });
+
+        dialog.setContentView(rootCard);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            win.setLayout(Math.min(dp(360), Math.round(screenW * 0.90f)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        notifPromptDialog = dialog;
+        dialog.show();
     }
 
     @Override
